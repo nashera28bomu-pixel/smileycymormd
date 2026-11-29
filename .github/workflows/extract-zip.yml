@@ -1,7 +1,8 @@
 name: Extract uploaded zip to repo root
 
-# Drop a .zip anywhere in the repo root and push — this unpacks it into the
-# root, deletes the zip, and replaces every __REPO__ placeholder (in
+# Drop a .zip anywhere in the repo root and push — this unpacks its contents
+# straight into the root (flattening a single wrapping folder, if the zip
+# has one), deletes the zip, and replaces every __REPO__ placeholder (in
 # README.md, GO-LIVE.md, app.json, etc.) with this repository's own
 # "owner/name" so the Heroku deploy button always points at the right place.
 # You can also run it manually from the Actions tab.
@@ -19,12 +20,11 @@ jobs:
   extract:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           fetch-depth: 1
 
-      - name: Extract every zip at the repo root
+      - name: Extract every zip at the repo root (flattening a wrapper folder)
         run: |
           set -e
           shopt -s nullglob
@@ -35,7 +35,24 @@ jobs:
           fi
           for z in "${zips[@]}"; do
             echo "Extracting $z ..."
-            unzip -o "$z" -d .
+            tmp="$(mktemp -d)"
+            unzip -q -o "$z" -d "$tmp"
+
+            # If the zip contained exactly one top-level folder, treat that
+            # folder's *contents* as the repo root instead of the folder
+            # itself — this is what actually flattens "SMILEY-CYMOR-MD/..."
+            # down to the real root.
+            shopt -s dotglob
+            entries=("$tmp"/*)
+            if [ ${#entries[@]} -eq 1 ] && [ -d "${entries[0]}" ]; then
+              src="${entries[0]}"
+            else
+              src="$tmp"
+            fi
+
+            cp -rn "$src"/. .
+            shopt -u dotglob
+            rm -rf "$tmp"
             rm -f "$z"
           done
 
@@ -52,6 +69,6 @@ jobs:
           if git diff --cached --quiet; then
             echo "Nothing changed, skipping commit."
           else
-            git commit -m "chore: extract bundled zip and wire up repo links"
+            git commit -m "chore: extract bundled zip (flattened) and wire up repo links"
             git push
           fi
