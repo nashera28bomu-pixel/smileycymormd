@@ -1,10 +1,11 @@
 name: Extract uploaded zip to repo root
 
-# Drop a .zip anywhere in the repo root and push — this unpacks its contents
-# straight into the root (flattening a single wrapping folder, if the zip
-# has one), deletes the zip, and replaces every __REPO__ placeholder (in
-# README.md, GO-LIVE.md, app.json, etc.) with this repository's own
-# "owner/name" so the Heroku deploy button always points at the right place.
+# Drop a .zip anywhere in the repo root and push — this flattens the
+# "smiley-cymor-md" project folder straight into the repo root (so
+# index.js, package.json, plugins/ etc. end up at the real top level,
+# which Heroku/Render need), leaves siblings like .github/ and
+# GO-LIVE.md exactly where they are, deletes the zip, and replaces every
+# __REPO__ placeholder with this repository's own "owner/name".
 # You can also run it manually from the Actions tab.
 
 on:
@@ -24,7 +25,7 @@ jobs:
         with:
           fetch-depth: 1
 
-      - name: Extract every zip at the repo root (flattening a wrapper folder)
+      - name: Extract and flatten the bot folder into the repo root
         run: |
           set -e
           shopt -s nullglob
@@ -33,27 +34,39 @@ jobs:
             echo "No .zip file found at the repo root — nothing to extract."
             exit 0
           fi
+
+          PROJECT_DIR="smiley-cymor-md"
+
           for z in "${zips[@]}"; do
             echo "Extracting $z ..."
             tmp="$(mktemp -d)"
             unzip -q -o "$z" -d "$tmp"
-
-            # If the zip contained exactly one top-level folder, treat that
-            # folder's *contents* as the repo root instead of the folder
-            # itself — this is what actually flattens "SMILEY-CYMOR-MD/..."
-            # down to the real root.
+            rm -f "$z"
             shopt -s dotglob
-            entries=("$tmp"/*)
-            if [ ${#entries[@]} -eq 1 ] && [ -d "${entries[0]}" ]; then
-              src="${entries[0]}"
+
+            # Flatten the project's own folder (wherever it sits in the
+            # zip) straight into the repo root.
+            if [ -d "$tmp/$PROJECT_DIR" ]; then
+              echo "Flattening $PROJECT_DIR/ into the repo root"
+              cp -rn "$tmp/$PROJECT_DIR"/. .
+              rm -rf "$tmp/$PROJECT_DIR"
             else
-              src="$tmp"
+              entries=("$tmp"/*)
+              if [ ${#entries[@]} -eq 1 ] && [ -d "${entries[0]}" ]; then
+                echo "Flattening the single top-level folder ${entries[0]##*/} into the repo root"
+                cp -rn "${entries[0]}"/. .
+                rm -rf "${entries[0]}"
+              fi
             fi
 
-            cp -rn "$src"/. .
+            # Anything left over (.github/, GO-LIVE.md, or anything else
+            # that was already sitting alongside the project folder) is
+            # copied in as-is, at the root, untouched.
+            if [ -n "$(ls -A "$tmp" 2>/dev/null)" ]; then
+              cp -rn "$tmp"/. .
+            fi
             shopt -u dotglob
             rm -rf "$tmp"
-            rm -f "$z"
           done
 
       - name: Replace __REPO__ placeholders with this repository
