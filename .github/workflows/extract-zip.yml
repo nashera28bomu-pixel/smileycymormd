@@ -1,10 +1,16 @@
-name: Extract bot zip
+name: Extract uploaded zip to repo root
+
+# Drop a .zip anywhere in the repo root and push — this unpacks it into the
+# root, deletes the zip, and replaces every __REPO__ placeholder (in
+# README.md, GO-LIVE.md, app.json, etc.) with this repository's own
+# "owner/name" so the Heroku deploy button always points at the right place.
+# You can also run it manually from the Actions tab.
 
 on:
   push:
     paths:
-      - "SMILEY-CYMOR-MD-bot.zip"
-  workflow_dispatch:
+      - "**/*.zip"
+  workflow_dispatch: {}
 
 permissions:
   contents: write
@@ -13,26 +19,39 @@ jobs:
   extract:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
 
-      - name: Check the zip exists
+      - name: Extract every zip at the repo root
         run: |
-          test -f SMILEY-CYMOR-MD-bot.zip || { echo "SMILEY-CYMOR-MD-bot.zip not found in repo root"; exit 1; }
+          set -e
+          shopt -s nullglob
+          zips=(./*.zip)
+          if [ ${#zips[@]} -eq 0 ]; then
+            echo "No .zip file found at the repo root — nothing to extract."
+            exit 0
+          fi
+          for z in "${zips[@]}"; do
+            echo "Extracting $z ..."
+            unzip -o "$z" -d .
+            rm -f "$z"
+          done
 
-      - name: Extract and flatten
+      - name: Replace __REPO__ placeholders with this repository
         run: |
-          rm -rf /tmp/bot && mkdir /tmp/bot
-          unzip -q SMILEY-CYMOR-MD-bot.zip -d /tmp/bot
-          # contents of smiley-cymor-md/ go to the repo root (app.json must be at the root for Heroku)
-          cp -a /tmp/bot/smiley-cymor-md/. .
-          [ -f /tmp/bot/GO-LIVE.md ] && cp /tmp/bot/GO-LIVE.md .
-          rm -f SMILEY-CYMOR-MD-bot.zip
+          grep -rl "__REPO__" --include="*.md" --include="*.json" --include="*.html" . 2>/dev/null \
+            | xargs -r sed -i "s#__REPO__#${{ github.repository }}#g"
 
-      - name: Commit extracted files
+      - name: Commit the extracted files
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
-          git diff --cached --quiet && { echo "Nothing to commit"; exit 0; }
-          git commit -m "Extract SMILEY CYMOR MD bot [skip ci]"
-          git push
+          if git diff --cached --quiet; then
+            echo "Nothing changed, skipping commit."
+          else
+            git commit -m "chore: extract bundled zip and wire up repo links"
+            git push
+          fi
